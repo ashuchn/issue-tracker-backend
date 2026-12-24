@@ -1,44 +1,59 @@
-FROM php:8.2-fpm
+# Stage 1: Install production PHP dependencies via Composer
+FROM composer:2 AS vendor
+WORKDIR /app
+COPY composer.json composer.lock ./
+RUN composer install \
+    --no-dev \
+    --no-scripts \
+    --no-interaction \
+    --prefer-dist \
+    --optimize-autoloader
 
-# Arguments defined in docker-compose.yml
+# Stage 2: Minimal PHP 8.2-FPM runtime on Alpine
+FROM php:8.2-fpm-alpine
+
 ARG user=laravel
 ARG uid=1000
 
-# Install system dependencies (including libpq-dev for PostgreSQL)
-RUN apt-get update && apt-get install -y \
-    git \
-    curl \
-    libpng-dev \
-    libonig-dev \
-    libxml2-dev \
-    libzip-dev \
-    libpq-dev \
-    zip \
-    unzip \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+# Install only runtime libraries + temporary build dependencies, compile extensions, then delete build deps
+RUN apk add --no-cache \
+        libpq \
+        libpng \
+        libzip \
+        oniguruma \
+        libxml2 \
+    && apk add --no-cache --virtual .build-deps \
+        $PHPIZE_DEPS \
+        postgresql-dev \
+        libpng-dev \
+        libzip-dev \
+        oniguruma-dev \
+        libxml2-dev \
+    && docker-php-ext-install -j$(nproc) \
+        pdo_pgsql \
+        pgsql \
+        mbstring \
+        exif \
+        pcntl \
+        bcmath \
+        gd \
+        zip \
+        opcache \
+    && apk del .build-deps
 
-# Install PHP extensions required by Laravel 10 and PostgreSQL
-RUN docker-php-ext-install \
-    pdo_pgsql \
-    pgsql \
-    mbstring \
-    exif \
-    pcntl \
-    bcmath \
-    gd \
-    zip
-
-# Install Composer from the official Composer image
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
-
-# Create system user to run Composer and Artisan commands
-RUN useradd -G www-data,root -u $uid -d /home/$user $user \
+# Create non-root user (Alpine uses adduser instead of useradd)
+RUN addgroup -g $uid -S $user \
+    && adduser -u $uid -S $user -G $user -h /home/$user \
+    && addgroup $user www-data \
     && mkdir -p /home/$user/.composer \
     && chown -R $user:$user /home/$user
 
-# Set working directory
 WORKDIR /var/www
 
-# Switch to non-root user
+# Copy application code & pre-built vendor directory
+COPY --chown=$user:$user . .
+COPY --from=vendor --chown=$user:$user /app/vendor ./vendor
+COPY docker/php/zz-docker.conf /usr/local/etc/php-fpm.d/zz-docker.conf
+COPY docker/php/production.ini /usr/local/etc/php/conf.d/production.ini
+
 USER $user

@@ -57,3 +57,4 @@ COPY docker/php/zz-docker.conf /usr/local/etc/php-fpm.d/zz-docker.conf
 COPY docker/php/production.ini /usr/local/etc/php/conf.d/production.ini
 
 USER $user
+CMD ["php-fpm", "-F"]

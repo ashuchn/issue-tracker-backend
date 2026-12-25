@@ -1,0 +1,3 @@
+issue-tracker.dugongsystems.com {
+    reverse_proxy nginx:80
+}

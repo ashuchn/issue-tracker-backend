@@ -1,0 +1,44 @@
+name: Deploy Laravel to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            cd /var/www/app
+
+            # 1. Pull latest code from main
+            git fetch origin main
+            git reset --hard origin/main
+
+            # 2. Rebuild and restart containers without touching Postgres data
+            docker compose up -d --build --remove-orphans
+
+            # 3. Restore writable permissions for storage & bootstrap/cache
+            docker compose exec -T -u root app chown -R laravel:www-data /var/www/storage /var/www/bootstrap/cache
+            docker compose exec -T -u root app chmod -R 775 /var/www/storage /var/www/bootstrap/cache
+
+            # 4. Run database migrations
+            docker compose exec -T app php artisan migrate --force
+
+            # 5. Clear and rebuild production caches
+            docker compose exec -T app php artisan optimize:clear
+            docker compose exec -T app php artisan config:cache
+            docker compose exec -T app php artisan route:cache
+            docker compose exec -T app php artisan view:cache
+
+            # 6. Clean up unused/old image layers to save EC2 disk space
+            docker image prune -f
